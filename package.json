@@ -1,0 +1,1 @@
+{"dependencies":{"express":"^4.19.2","ws":"^8.17.1"},"description":"ワードバスケット オンライン (身内利用前提・非公式ファンメイド) - ルームコード制ブラウザ対戦","engines":{"node":">=18"},"main":"server.js","name":"wordbasket-online-server","private":true,"scripts":{"start":"node server.js","test":"node test/test.js","test:dom":"node test/dom-test.js","test:layout":"node test/layout-test.js"},"version":"1.0.0"}

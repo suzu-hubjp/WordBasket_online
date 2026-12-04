@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ワードバスケット オンライン (身内用・非公式)</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="ui-pc">
+<header class="app-header">
+  <h1 class="app-title">ワードバスケット <span class="title-sub">オンライン (身内用・非公式)</span></h1>
+  <button type="button" class="btn small" id="btnRules">ルール</button>
+  <button type="button" class="btn small" id="uiToggle">📱 スマホ表示</button>
+</header>
+
+<!-- ============ HOME ============ -->
+<section id="screen-home" class="screen">
+  <div class="panel home-panel">
+    <p class="lead">「早い者勝ちしりとり」のカードゲームです。場札の文字で始まって、自分の手札の文字で終わる言葉を思いついた人から出せます。手札を全部なくした人の勝ちです。</p>
+    <div class="field-label">あなたの名前</div>
+    <input type="text" id="inpName" maxlength="16" placeholder="名前">
+    <div class="home-actions">
+      <button type="button" class="btn primary big" id="btnCreate">ルームを作る</button>
+    </div>
+    <div class="field-label">ルームコードで参加</div>
+    <div class="join-row">
+      <input type="text" id="inpCode" maxlength="4" placeholder="4文字コード" autocomplete="off">
+      <button type="button" class="btn big" id="btnJoin">部屋に入る</button>
+    </div>
+    <p class="error-text" id="homeError" role="alert"></p>
+    <p class="notice-text" id="homeNotice"></p>
+    <div class="card-kind-note">
+      <h3>カードの種類</h3>
+      <ul>
+        <li><b>文字カード</b>（あ〜わ）: その文字で終わる言葉で出せる</li>
+        <li><b>行ワイルド</b>（あ行・か行…）: その行のどの文字で終わってもOK</li>
+        <li><b>数字ワイルド</b>（3〜8など）: 言葉の文字数がその数字と合えばOK</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============ LOBBY ============ -->
+<section id="screen-lobby" class="screen hidden">
+  <div class="panel">
+    <div class="lobby-head">
+      <div>ルームコード: <span class="room-code" id="lobbyCode">----</span> <span class="sub-note">友達にこのコードを伝えてね</span></div>
+      <div class="lobby-head-btns">
+        <button type="button" class="btn small danger" id="btnDissolve">部屋を解散</button>
+      </div>
+    </div>
+    <p class="error-text" id="lobbyError" role="alert"></p>
+    <p class="notice-text" id="lobbyNotice"></p>
+
+    <div class="field-label">参加者 (<span id="lobbyCount">0</span>/8)</div>
+    <ul class="player-list" id="lobbyPlayers"></ul>
+    <div class="lobby-actions">
+      <button type="button" class="btn" id="btnAddCpu">CPUを追加</button>
+      <button type="button" class="btn primary big" id="btnStart">ゲーム開始</button>
+    </div>
+    <p class="sub-note" id="hostNote"></p>
+
+    <div class="field-label">あそび方（モード）</div>
+    <div class="mode-grid">
+      <button type="button" class="mode-card on" id="modeTypingBtn">
+        <span class="mode-title">⌨️ タイピングモード</span>
+        <p>言葉を入力して出すモード。文字ルールに加えて、サーバーの辞書/検索で言葉が実在するかも判定します。</p>
+      </button>
+      <button type="button" class="mode-card" id="modeCallBtn">
+        <span class="mode-title">🎙️ 通話モード</span>
+        <p>通話しながら遊ぶモード。言葉は声で言って、画面ではカードを選んで確定するだけ。文字数などの判定はシステムではできません（みんなで確認してね）。</p>
+      </button>
+    </div>
+
+    <div class="settings" id="settingsArea">
+      <h3>カードの構成を変える <span class="sub-note">(ホストのみ)</span></h3>
+      <div class="field-label">文字カード（使う行）</div>
+      <div class="chip-row" id="charRowChips"></div>
+      <div class="field-label">行ワイルド（使う行）</div>
+      <div class="chip-row" id="rowWildChips"></div>
+      <div class="field-label">数字ワイルド（使う数字）</div>
+      <div class="chip-row" id="numWildChips"></div>
+
+      <h3>縛り（ルール）を変える</h3>
+      <div class="set-row"><span class="set-label">言葉の最低文字数</span><span class="stepper" id="minLenStepper"></span></div>
+      <div class="set-row"><span class="set-label">最後の1枚を出すときの最低文字数</span><span class="stepper" id="finalLenStepper"></span></div>
+      <div class="set-row"><span class="set-label">最初の手札の枚数</span><span class="stepper" id="handSizeStepper"></span></div>
+      <div class="set-row"><span class="set-label">「ん」で終わる言葉</span><button type="button" class="toggle-btn" id="banNToggle">禁止</button></div>
+      <div class="set-row"><span class="set-label">同じ言葉の再使用</span><button type="button" class="toggle-btn" id="repeatToggle">禁止</button></div>
+      <div class="set-row"><span class="set-label">濁点・半濁点（が・ぱ など）</span><button type="button" class="toggle-btn" id="dakutenToggle">区別しない</button></div>
+      <div class="set-row"><span class="set-label">リセットで引き直す枚数</span><button type="button" class="toggle-btn" id="resetToggle">手札＋1枚</button></div>
+      <p class="set-summary" id="setSummary"></p>
+      <p class="error-text" id="setWarn" role="alert"></p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ GAME ============ -->
+<section id="screen-game" class="screen hidden">
+  <div class="game-layout">
+    <aside class="panel side-panel left-panel">
+      <h3>プレイヤー</h3>
+      <div id="playerPanel"></div>
+    </aside>
+
+    <main class="center-col">
+      <div class="status-row" id="gameStatusRow">
+        <span class="chip" id="stField">場札: -</span>
+        <span class="chip" id="stMode">モード: -</span>
+        <span class="chip">山札 <b id="stDeck">0</b> 枚</span>
+        <span class="chip">出た言葉 <b id="stUsed">0</b></span>
+        <span class="chip">部屋 <b id="stCode">----</b></span>
+      </div>
+
+      <div class="table-wrap">
+        <div class="table" id="table">
+          <div class="basket" id="basket">
+            <div class="basket-label">バスケット（場札）</div>
+            <div id="basketCard"></div>
+            <div class="deck-visual" id="deckVisual">山札<br><span id="deckCount">0</span>枚</div>
+          </div>
+          <!-- slots are inserted here by app.js -->
+        </div>
+      </div>
+
+      <div class="spotlight" id="spotlight">
+        <div class="spot-label">いま出たカード</div>
+        <div class="spot-body" id="spotBody">まだ誰も出していないよ</div>
+      </div>
+
+      <div class="action-area" id="actionArea">
+        <p class="error-text" id="gameError" role="alert"></p>
+        <div id="typingActions">
+          <div class="sel-info" id="selInfo">手札から出すカードを選んでね</div>
+          <div class="word-row">
+            <input type="text" id="wordInput" placeholder="言葉をひらがなで入力" autocomplete="off">
+            <button type="button" class="btn primary" id="btnSubmit">この言葉で出す</button>
+          </div>
+          <p class="sub-note" id="dictNote">タイピングモード: 言葉が実在するか、サーバーの辞書（内蔵+検索）で判定します。辞書で確認できない言葉は、他のプレイヤーの確認（救済）で出せます。</p>
+        </div>
+        <div id="callActions" class="hidden">
+          <div class="sel-info" id="selInfoCall">言葉を通話で言って、手札から出すカードを選んでね</div>
+          <button type="button" class="btn primary big" id="btnConfirmPlay">このカードで出す（確定）</button>
+          <p class="sub-note">🎙️ 通話モード: 言葉は声で言うため、<b>文字数や「ん」終わりなどの判定はシステムではできません</b>。言葉が正しいかは通話のみんなで確認してね。</p>
+        </div>
+        <div id="pendingArea"></div>
+        <div class="sub-actions">
+          <button type="button" class="btn" id="btnReset">リセット（手札を全部捨てて引き直す）</button>
+          <button type="button" class="btn danger" id="btnProposeAbort">試合の中断を提案</button>
+        </div>
+        <div id="abortVoteArea" class="hidden"></div>
+      </div>
+
+      <div class="end-panel hidden" id="endPanel">
+        <div class="end-title" id="endTitle"></div>
+        <div class="end-btns">
+          <button type="button" class="btn primary" id="btnRematch">もう一局</button>
+          <button type="button" class="btn" id="btnBackLobby">ロビーに戻る</button>
+        </div>
+        <p class="sub-note" id="endNote"></p>
+      </div>
+
+      <details class="rules game-rules" id="gameRulesBox">
+        <summary>ルール（試合全体）</summary>
+        <div id="gameRules"></div>
+      </details>
+    </main>
+
+    <aside class="panel side-panel right-panel">
+      <h3>プレイ履歴</h3>
+      <div id="historyPanel"></div>
+      <h3>ログ</h3>
+      <div id="logPanel"></div>
+    </aside>
+  </div>
+
+  <div class="hand-bar" id="handBar">
+    <div class="hand-bar-head">
+      <span class="hand-title">あなたの手札</span>
+      <span class="hand-summary" id="handSummary"></span>
+      <button type="button" class="btn small" id="btnHandToggle">たたむ</button>
+    </div>
+    <div class="hand-cards" id="handCards"></div>
+  </div>
+</section>
+
+<!-- ============ RULES MODAL ============ -->
+<div class="modal-backdrop hidden" id="rulesModal">
+  <div class="modal">
+    <div class="modal-head">
+      <h2>ワードバスケットのルール</h2>
+      <button type="button" class="btn small" id="btnRulesClose">閉じる</button>
+    </div>
+    <div id="rulesModalBody"></div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
