@@ -25,7 +25,23 @@ const RULES = [
   'タイピングモードでは、言葉が実在するかをサーバーが判定します（内蔵辞書→辞書検索の順）。確認できない言葉は、他のプレイヤーが「本物の言葉だ」と確認すれば出せます（救済）。辞書の確認中に場札が変わった提出は無効になります。',
   '通話モードでは言葉は声で言い、画面ではカードを選んで確定するだけです。文字数や「ん」終わりなどの判定はシステムではできないので、通話のみんなで確認してください。',
   '手札はサーバー管理で、本人の画面にしか表示されません。他の人には残り枚数だけが見えます。',
+  'CPUの速さはロビーでCPUごとに Lv1〜5 と Lv10 から選べます（追加時はLv3）。Lv5が従来の速さで、Lv10は「勝てるわけ無い」ネタ枠です。レベルが違うCPU同士でも、それぞれ自分のペースで出します。',
+  'タイピングモードで判定された言葉は「判定レポート」ボタンからいつでも確認できます（判定の段階・根拠・検索結果の要約・出典）。レポートを開いてもプレイ履歴は見えたままです。要約はサーバーが後から取得して追加するので、取得できない環境ではその旨が記録されます。',
+];;
+
+/* CPU速度レベルの表示用定義 (サーバー lib/game.js の CPU_LEVELS と一致させる) */
+const CPU_LEVEL_UI = [
+  { lv: 1, label: '約18〜24秒' },
+  { lv: 2, label: '約12〜16秒' },
+  { lv: 3, label: '約8〜11秒' },
+  { lv: 4, label: '約5〜7秒' },
+  { lv: 5, label: '約2.6〜4秒・従来の速さ' },
+  { lv: 10, label: '約0.6〜0.9秒・勝てるわけ無いネタ枠' },
 ];
+function cpuLevelText(lv) {
+  const hit = CPU_LEVEL_UI.find(x => x.lv === Number(lv));
+  return hit ? `Lv${hit.lv}（${hit.label}）` : 'Lv3（約8〜11秒）';
+}
 function renderRules() {
   const html = '<ul>' + RULES.map(r => `<li>${esc(r)}</li>`).join('') + '</ul>';
   $('rulesModalBody').innerHTML = html;
@@ -46,7 +62,12 @@ function computeSlots(n, w, h, selfIdx) {
   }
   return out;
 }
-window.__WB = { computeSlots, SLOT_W, SLOT_H, CENTER_W, CENTER_H, getSelected: () => selectedCardId };
+window.__WB = {
+  computeSlots, SLOT_W, SLOT_H, CENTER_W, CENTER_H, getSelected: () => selectedCardId,
+  getReports: () => (state ? (state.reports || []) : []),
+  isReportOpen: () => reportOpen,
+  CPU_LEVEL_UI,
+};
 
 /* ---------- 状態 ---------- */
 let ws = null;
@@ -57,6 +78,8 @@ let selectedCardId = null;
 let autoReconnecting = false;
 let prevFieldId = null;
 let prevPhase = null;
+let reportOpen = false;
+let lastReportSeqSeen = 0;
 let gameErrorAt = 0;
 let dissolveArmed = false;
 
@@ -228,6 +251,66 @@ $('btnReset').addEventListener('click', () => send({ type: 'reset' }));
 $('btnProposeAbort').addEventListener('click', () => send({ type: 'proposeAbort' }));
 $('btnRematch').addEventListener('click', () => send({ type: 'start' }));
 $('btnBackLobby').addEventListener('click', () => send({ type: 'backToLobby' }));
+/* ---------- 判定レポートパネル (履歴とは独立・開いても履歴は見えたまま) ---------- */
+const REPORT_STAGE = { dict: '内蔵辞書', learned: '学習キャッシュ', wiktionary: 'Wiktionary検索', fallback: '全員確認' };
+const REPORT_RESULT = { ok: 'OK（受理）', pending: '確認待ち', rescued: '救済で受理', rejected: '却下' };
+function renderReports() {
+  if (!state) return;
+  const reps = state.reports || [];
+  const badge = $('reportBadge');
+  const newest = reps.length ? reps[0].seq : 0;
+  if (reportOpen) {
+    lastReportSeqSeen = Math.max(lastReportSeqSeen, newest);
+    badge.classList.add('hidden'); badge.classList.remove('blink');
+  } else {
+    const unseen = reps.filter(r => r.seq > lastReportSeqSeen).length;
+    if (unseen > 0) { badge.textContent = String(unseen); badge.classList.remove('hidden'); badge.classList.add('blink'); }
+    else { badge.classList.add('hidden'); badge.classList.remove('blink'); }
+  }
+  const box = $('reportList');
+  box.innerHTML = '';
+  if (state.mode !== 'typing') {
+    box.innerHTML = '<p class="sub-note">通話モードでは言葉の判定を行わないため、判定レポートはありません。</p>';
+    return;
+  }
+  if (!reps.length) {
+    box.innerHTML = '<p class="sub-note">まだ判定レポートはありません。タイピングモードで言葉が出されると、ここに根拠が貯まります。</p>';
+    return;
+  }
+  reps.forEach(r => {
+    const d = document.createElement('div');
+    d.className = 'report-item';
+    const head = document.createElement('div');
+    head.className = 'report-head';
+    head.innerHTML = `<span class="report-word">${esc(r.word)}</span><span class="report-player">${esc(r.playerName)} さん</span>`;
+    const meta = document.createElement('div');
+    meta.className = 'report-meta';
+    meta.textContent = `判定: ${REPORT_RESULT[r.result] || r.result} ／ 段階: ${REPORT_STAGE[r.stage] || r.stage}`;
+    const basis = document.createElement('div');
+    basis.className = 'report-basis';
+    basis.textContent = r.basis || '';
+    const sum = document.createElement('div');
+    sum.className = 'report-summary';
+    sum.textContent = '要約: ' + (r.summary == null ? '取得中…' : r.summary);
+    d.appendChild(head); d.appendChild(meta); d.appendChild(basis); d.appendChild(sum);
+    if (r.sourceUrl) {
+      const a = document.createElement('a');
+      a.href = r.sourceUrl; a.target = '_blank'; a.rel = 'noopener';
+      a.className = 'report-source'; a.textContent = '出典: Wiktionary';
+      d.appendChild(a);
+    }
+    box.appendChild(d);
+  });
+}
+$('btnReportToggle').addEventListener('click', () => {
+  reportOpen = !reportOpen;
+  $('reportPanel').classList.toggle('hidden', !reportOpen);
+  document.querySelector('.game-layout').classList.toggle('reports-open', reportOpen);
+  $('btnReportToggle').firstChild.textContent = reportOpen ? '判定レポートを閉じる ' : '判定レポート ';
+  if (state) renderReports();
+  requestAnimationFrame(layoutSlots);
+});
+
 $('btnHandToggle').addEventListener('click', () => {
   const bar = $('handBar');
   bar.classList.toggle('collapsed');
@@ -366,6 +449,30 @@ function renderLobby() {
       + (p.isHost ? '<span class="tag">ホスト</span>' : '')
       + (p.isCpu ? '<span class="tag cpu">CPU</span>' : '')
       + (!p.isCpu && !p.connected ? '<span class="tag off">切断中</span>' : '');
+    if (p.isCpu) {
+      // CPUごとに速度レベルを個別設定 (ホストはセレクタ、参加者は閲覧のみ)
+      const wrap = document.createElement('span');
+      wrap.className = 'cpu-level-wrap';
+      if (state.isHost) {
+        const sel = document.createElement('select');
+        sel.className = 'cpu-level-select';
+        sel.dataset.playerId = p.id;
+        CPU_LEVEL_UI.forEach(({ lv, label }) => {
+          const opt = document.createElement('option');
+          opt.value = String(lv);
+          opt.textContent = `Lv${lv}（${label}）`;
+          sel.appendChild(opt);
+        });
+        sel.value = String(p.cpuLevel || 3);
+        sel.addEventListener('change', () => send({ type: 'setCpuLevel', playerId: p.id, level: Number(sel.value) }));
+        const lab = document.createElement('span');
+        lab.className = 'sub-note'; lab.textContent = '速さ: ';
+        wrap.appendChild(lab); wrap.appendChild(sel);
+      } else {
+        wrap.textContent = `速さ: ${cpuLevelText(p.cpuLevel)}`;
+      }
+      li.appendChild(wrap);
+    }
     if (state.isHost && p.isCpu) {
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'btn small'; b.textContent = '外す';
@@ -441,6 +548,9 @@ function renderGame() {
   const lp = $('logPanel');
   lp.innerHTML = state.log.slice(-40).map(l => `<div>${esc(l.text)}</div>`).join('');
   lp.scrollTop = lp.scrollHeight;
+
+  // 判定レポート (履歴カラムとは独立したパネル。ここでは中身の更新だけ)
+  renderReports();
 
   // モード別アクション
   $('typingActions').classList.toggle('hidden', state.mode !== 'typing' || !playing);

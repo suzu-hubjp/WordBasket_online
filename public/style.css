@@ -156,6 +156,28 @@ input { font-family: inherit; font-size: 16px; padding: 8px 10px; border: 1.5px 
 .game-rules { background: var(--panel); border: 2px solid var(--line); border-radius: 12px; padding: 8px 14px; flex: none; }
 .game-rules li { margin: 3px 0; }
 
+/* CPU level selector (lobby) */
+.cpu-level-wrap { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.cpu-level-select { font-family: inherit; font-size: 13px; padding: 4px 6px; border: 1.5px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); max-width: 320px; }
+
+/* judgment report panel: independent docking column, history stays visible */
+#screen-game .game-layout.reports-open { grid-template-columns: 220px 1fr 260px 280px; }
+.report-panel { border-color: var(--accent2); }
+.report-badge {
+  display: inline-block; min-width: 20px; text-align: center;
+  background: var(--ng); color: #fff; border-radius: 999px; padding: 0 6px; font-size: 12px; font-weight: bold;
+}
+@keyframes badgeBlink { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+.report-badge.blink { animation: badgeBlink 1s ease-in-out infinite; }
+.report-item { border: 1.5px solid var(--line); border-radius: 8px; padding: 6px 8px; margin-bottom: 6px; background: #fff; }
+.report-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.report-word { color: var(--accent); font-weight: bold; font-size: 18px; }
+.report-player { font-size: 12.5px; color: var(--ink-soft); }
+.report-meta { font-size: 12.5px; font-weight: bold; }
+.report-basis { font-size: 12.5px; }
+.report-summary { font-size: 12.5px; color: var(--ink-soft); margin-top: 2px; }
+.report-source { font-size: 12.5px; color: var(--accent2); }
+
 /* hand bar */
 .hand-bar {
   position: sticky; bottom: 0; margin-top: 8px; z-index: 30;
@@ -193,6 +215,9 @@ input { font-family: inherit; font-size: 16px; padding: 8px 10px; border: 1.5px 
 /* mobile UI mode (per-device class only) */
 body.ui-mobile .screen { padding: 8px; }
 body.ui-mobile #screen-game .game-layout { grid-template-columns: 1fr; height: auto; }
+body.ui-mobile #screen-game .game-layout.reports-open { grid-template-columns: 1fr; }
+body.ui-mobile .report-panel { max-height: none; order: 4; }
+body.ui-mobile .cpu-level-select { max-width: 210px; }
 body.ui-mobile .side-panel { max-height: 220px; }
 body.ui-mobile .table { height: 300px; }
 body.ui-mobile .mode-grid { grid-template-columns: 1fr; }
@@ -200,4 +225,5 @@ body.ui-mobile .btn { padding: 10px 16px; }
 body.ui-mobile .mini-card { width: 60px; height: 78px; }
 @media (max-width: 900px) {
   body.ui-pc #screen-game .game-layout { grid-template-columns: 200px 1fr 240px; }
+  body.ui-pc #screen-game .game-layout.reports-open { grid-template-columns: 170px 1fr 210px 220px; }
 }

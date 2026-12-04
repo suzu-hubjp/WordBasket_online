@@ -33,14 +33,18 @@ const MIN_PLAYERS = 2;
 
 /* 学習キャッシュ: Wiktionary で実在が確認できた言葉を覚え、次回から即OKにする (プロセス内のみ) */
 const learnedCache = new Set();
+/* 要約キャッシュ: 判定レポート用に取得した Wiktionary 要約を覚え、再検索しない (プロセス内のみ) */
+const summaryCache = new Map();
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-function makeSeat(name, isCpu) {
+function makeSeat(name, isCpu, cpuLevel) {
   return {
     id: uid(), name, isCpu: !!isCpu, token: isCpu ? null : newToken(),
     ws: null, connected: !!isCpu, isHost: false,
     hand: [], words: [],
+    cpuLevel: isCpu ? G.sanitizeCpuLevel(cpuLevel) : null,
+    cpuTimer: null,
   };
 }
 function addLog(room, text) {
@@ -60,7 +64,11 @@ function later(room, ms, fn) {
   room.timers.add(t);
   return t;
 }
-function clearTimers(room) { for (const t of room.timers) clearTimeout(t); room.timers.clear(); }
+function clearTimers(room) {
+  for (const t of room.timers) clearTimeout(t);
+  room.timers.clear();
+  if (room.players) room.players.forEach(p => { p.cpuTimer = null; });
+}
 
 /* ---------- 辞書/検索判定 第2段: 日本語 Wiktionary (MediaWiki API) ----------
    ひらがな表記・カタカナ表記・漢字表記候補で照会し、どれか1つでもページがあれば 'found'。
@@ -82,6 +90,60 @@ async function checkWordOnline(word) {
   } catch { return 'unknown'; }
 }
 
+/* ---------- 判定レポート用の要約取得 (非同期・受理をブロックしない) ----------
+   Wiktionary の extracts (導入文) を取りに行き、結果は summaryCache に保存して再検索しない。
+   取れない場合は null を返し、呼び出し側で「取得できなかった」と正直に記録する。 */
+async function fetchWordSummary(word) {
+  if (summaryCache.has(word)) return summaryCache.get(word);
+  const cands = [word, G.hiraToKata(word), ...((G.KANJI_CANDIDATES[word]) || [])];
+  let result = { summary: null, sourceUrl: null, title: null };
+  for (const title of [...new Set(cands)]) {
+    try {
+      const url = 'https://ja.wiktionary.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&titles=' + encodeURIComponent(title) + '&format=json';
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 4000);
+      const res = await fetch(url, { signal: ctrl.signal, headers: { 'User-Agent': 'WordBasketOnline/1.0 (family game word check)' } });
+      clearTimeout(t);
+      if (!res.ok) continue;
+      const data = await res.json();
+      const pages = data && data.query && data.query.pages ? Object.values(data.query.pages) : [];
+      const pg = pages.find(p => !('missing' in p));
+      if (pg) {
+        result.sourceUrl = 'https://ja.wiktionary.org/wiki/' + encodeURIComponent(pg.title);
+        result.title = pg.title;
+        if (pg.extract) result.summary = String(pg.extract).replace(/\s+/g, ' ').trim().slice(0, 220) || null;
+        break;
+      }
+    } catch { /* 次の候補へ。全部ダメなら取得失敗として扱う */ }
+  }
+  summaryCache.set(word, result);
+  return result;
+}
+
+/* 判定レポートを1件作って全員へ配信する (state に載せて broadcast)。
+   要約は非同期で後追い取得し、届いたら同じレポートを更新して再配信する。 */
+function pushReport(room, player, word, stage, result, basis) {
+  const rep = {
+    id: uid(), seq: ++room.reportSeq, word,
+    playerId: player.id, playerName: player.name,
+    stage, result, basis,
+    summary: null, sourceUrl: null, at: Date.now(),
+  };
+  room.reports.unshift(rep);
+  if (room.reports.length > 60) room.reports = room.reports.slice(0, 60);
+  fetchWordSummary(word).then(info => {
+    if (info && info.summary) rep.summary = info.summary;
+    else if (info && info.sourceUrl) rep.summary = 'Wiktionaryに項目は見つかりましたが、要約文は取得できませんでした。';
+    else rep.summary = '検索結果を取得できませんでした（Wiktionaryで項目が見つからなかったか、通信できませんでした）。';
+    rep.sourceUrl = info ? info.sourceUrl : null;
+    if (!room.dissolved && !room.closed) broadcast(room);
+  }).catch(() => {
+    rep.summary = '検索結果を取得できませんでした。';
+    if (!room.dissolved && !room.closed) broadcast(room);
+  });
+  return rep;
+}
+
 /* ---------- 公開状態 (手札は本人だけ) ---------- */
 function publicState(room, viewer) {
   return {
@@ -94,7 +156,9 @@ function publicState(room, viewer) {
       id: p.id, name: p.name, isCpu: p.isCpu, isHost: p.isHost, connected: p.connected, colorIdx: idx,
       handCount: p.hand.length,
       words: p.words.slice(),
+      cpuLevel: p.isCpu ? p.cpuLevel : null,
     })),
+    reports: room.reports || [],
     field: room.field ? { id: room.field.id, type: room.field.type, char: room.field.char || null, row: room.field.row || null, num: room.field.num || null } : null,
     deckCount: room.deck ? room.deck.length : 0,
     discardCount: room.discard ? room.discard.length : 0,
@@ -142,6 +206,7 @@ function resetGameState(room) {
   room.field = null; room.deck = []; room.discard = []; room.usedWords = [];
   room.spotlight = null; room.winner = null; room.endReason = null;
   room.history = []; room.historySeq = 0; room.pending = []; room.lastPlayerId = null;
+  room.reports = []; room.reportSeq = 0;
   room.players.forEach(p => { p.hand = []; p.words = []; });
   room.cpuStuck = {};
 }
@@ -317,7 +382,13 @@ async function processSubmit(room, player, m) {
   if (!res.ok) return rejectPlay(player, res.reason);
   const word = res.word;
   // 第1段: 内蔵辞書 + 学習キャッシュで即判定
-  if (DICT.has(word) || learnedCache.has(word)) { doPlay(room, player, card, word, false); return; }
+  if (DICT.has(word) || learnedCache.has(word)) {
+    const fromLearned = !DICT.has(word) && learnedCache.has(word);
+    pushReport(room, player, word, fromLearned ? 'learned' : 'dict', 'ok',
+      fromLearned ? '以前にWiktionaryで実在が確認され、学習キャッシュに登録されている言葉です' : '内蔵辞書に登録されている言葉です');
+    doPlay(room, player, card, word, false);
+    return;
+  }
   // 第2段: Wiktionary で存在確認 (この間に場札が変わったら無効)
   const verdict = await checkWordOnline(word);
   if (room.phase !== 'playing') return;
@@ -327,10 +398,15 @@ async function processSubmit(room, player, m) {
   if (verdict === 'found') {
     learnedCache.add(word);
     addLog(room, `「${word}」は辞書検索で実在が確認できた (次回から即OK)`);
+    pushReport(room, player, word, 'wiktionary', 'ok', '日本語Wiktionaryで項目が見つかり、実在が確認できました');
     doPlay(room, player, cardNow, word, false);
     return;
   }
   // 見つからない/ネットワーク不可: ハード却下にせず全員確認へ
+  pushReport(room, player, word, 'fallback', 'pending',
+    verdict === 'notfound'
+      ? '内蔵辞書にもWiktionaryにも見つかりませんでした。全員確認に回します'
+      : '内蔵辞書になく、Wiktionaryでも確認できませんでした（通信できない可能性もあります）。全員確認に回します');
   room.pending = room.pending.filter(pd => pd.playerId !== player.id);
   room.pending.push({ id: uid(), playerId: player.id, word, cardId, fieldId, cardLabel: G.cardLabel(cardNow) });
   addLog(room, `${player.name} さんの「${word}」は辞書で確認できなかった。本物の言葉なら、他の誰かが確認してね`);
@@ -346,7 +422,10 @@ function confirmPending(room, player, m) {
   const submitter = room.players.find(p => p.id === pd.playerId);
   if (!m.ok) {
     addLog(room, `${player.name} さんが「${pd.word}」を認めなかったので出せなかった`);
-    if (submitter) rejectPlay(submitter, `「${pd.word}」は ${player.name} さんに認められなかったよ`);
+    if (submitter) {
+      pushReport(room, submitter, pd.word, 'fallback', 'rejected', `${player.name} さんが本物の言葉と認めなかったため却下されました`);
+      rejectPlay(submitter, `「${pd.word}」は ${player.name} さんに認められなかったよ`);
+    }
     broadcast(room);
     return;
   }
@@ -362,6 +441,7 @@ function confirmPending(room, player, m) {
   const res = G.validateWord(pd.word, card, { field: room.field, cfg: room.cfg, usedWords: room.usedWords, handSize: submitter.hand.length });
   if (!res.ok) { rejectPlay(submitter, res.reason); broadcast(room); return; }
   addLog(room, `${player.name} さんが「${pd.word}」を本物の言葉と確認した (救済)`);
+  pushReport(room, submitter, pd.word, 'fallback', 'rescued', `${player.name} さんが本物の言葉と確認しました（全員確認による救済）`);
   doPlay(room, submitter, card, pd.word, true);
 }
 
@@ -398,47 +478,55 @@ function resetHand(room, player) {
   broadcast(room);
 }
 
-/* ---------- CPU (ゆっくり・数秒間隔で1手ずつ) ---------- */
+/* ---------- CPU (速度レベル制・CPUごとに個別タイマー) ----------
+   旧方式は全体で1つの tick (2600〜4000ms) がランダムなCPUを1手動かす方式で、
+   レベルが違うCPUを混ぜられなかった。改修後はCPUごとに自分のレベルの間隔で
+   動く個別タイマー方式。Lv5=従来の速さ、デフォルトは Lv3、Lv10 はネタ枠。
+   fast モード (テスト用) ではレベルによらず全CPU即時 (90ms) にする。 */
 function scheduleCpu(room) {
   if (room.phase !== 'playing') return;
-  if (!room.players.some(p => p.isCpu)) return;
-  later(room, room.fast ? 90 : 2600 + Math.random() * 1400, () => cpuTick(room));
+  for (const cpu of room.players.filter(p => p.isCpu)) scheduleCpuPlayer(room, cpu);
 }
-function cpuTick(room) {
+function scheduleCpuPlayer(room, cpu) {
   if (room.phase !== 'playing' || room.dissolved) return;
-  const cpus = room.players.filter(p => p.isCpu && p.hand.length > 0);
-  if (cpus.length) {
-    const cpu = cpus[Math.floor(Math.random() * cpus.length)];
-    const play = G.cpuFindPlay(DICT.WORDS, cpu.hand, room.field, room.cfg, room.usedWords);
-    if (play) {
-      room.cpuStuck[cpu.id] = 0;
-      if (room.mode === 'call') {
-        // 通話モードのCPUは言葉を声に出せないので、ログにだけ括弧で残す
-        const before = room.field;
-        cpu.hand = cpu.hand.filter(c => c.id !== play.card.id);
-        room.discard.push(before);
-        room.field = play.card;
-        room.usedWords.push(play.word);
-        cpu.words.push(play.word);
-        room.lastPlayerId = cpu.id;
-        const result = `「${G.cardLabel(play.card)}」のカードを出した (言葉は「${play.word}」)`;
-        pushHistory(room, cpu, play.card, play.word, result, false);
-        room.spotlight = { playerId: cpu.id, playerName: cpu.name, word: play.word, cardLabel: G.cardLabel(play.card), cardType: play.card.type, text: result, forced: false };
-        addLog(room, `${cpu.name}: ${result}。新しい場札は「${G.cardLabel(room.field)}」。`);
-        if (cpu.hand.length === 0) { gameOver(room, cpu, `🏆 ${cpu.name} が手札を全部出し切って勝ち!`); return; }
-        broadcast(room);
-      } else {
-        doPlay(room, cpu, play.card, play.word, false);
-      }
+  if (cpu.cpuTimer) return; // 二重起動防止: 既に予約済みなら何もしない
+  const delay = room.fast ? 90 : G.cpuIntervalMs(cpu.cpuLevel);
+  cpu.cpuTimer = later(room, delay, () => { cpu.cpuTimer = null; cpuPlay(room, cpu); });
+}
+function cpuPlay(room, cpu) {
+  if (room.phase !== 'playing' || room.dissolved) return;
+  if (!cpu.hand.length) return;
+  const play = G.cpuFindPlay(DICT.WORDS, cpu.hand, room.field, room.cfg, room.usedWords);
+  if (play) {
+    room.cpuStuck[cpu.id] = 0;
+    if (room.mode === 'call') {
+      // 通話モードのCPUは言葉を声に出せないので、ログにだけ括弧で残す
+      const before = room.field;
+      cpu.hand = cpu.hand.filter(c => c.id !== play.card.id);
+      room.discard.push(before);
+      room.field = play.card;
+      room.usedWords.push(play.word);
+      cpu.words.push(play.word);
+      room.lastPlayerId = cpu.id;
+      const result = `「${G.cardLabel(play.card)}」のカードを出した (言葉は「${play.word}」)`;
+      pushHistory(room, cpu, play.card, play.word, result, false);
+      room.spotlight = { playerId: cpu.id, playerName: cpu.name, word: play.word, cardLabel: G.cardLabel(play.card), cardType: play.card.type, text: result, forced: false };
+      addLog(room, `${cpu.name}: ${result}。新しい場札は「${G.cardLabel(room.field)}」。`);
+      if (cpu.hand.length === 0) { gameOver(room, cpu, `🏆 ${cpu.name} が手札を全部出し切って勝ち!`); return; }
+      broadcast(room);
     } else {
-      room.cpuStuck[cpu.id] = (room.cpuStuck[cpu.id] || 0) + 1;
-      if (room.cpuStuck[cpu.id] >= 2 && cpu.hand.length > 0) {
-        room.cpuStuck[cpu.id] = 0;
-        try { resetHand(room, cpu); } catch { /* 手札なし等は無視 */ }
-      }
+      // CPUの言葉は内蔵辞書から選ばれているので、タイピングモードでは辞書ヒットとしてレポートする
+      pushReport(room, cpu, play.word, 'dict', 'ok', 'CPUの言葉です。内蔵辞書から選ばれました');
+      doPlay(room, cpu, play.card, play.word, false);
+    }
+  } else {
+    room.cpuStuck[cpu.id] = (room.cpuStuck[cpu.id] || 0) + 1;
+    if (room.cpuStuck[cpu.id] >= 2 && cpu.hand.length > 0) {
+      room.cpuStuck[cpu.id] = 0;
+      try { resetHand(room, cpu); } catch { /* 手札なし等は無視 */ }
     }
   }
-  if (room.phase === 'playing') scheduleCpu(room);
+  if (room.phase === 'playing') scheduleCpuPlayer(room, cpu);
 }
 
 /* ---------- WebSocket ---------- */
@@ -459,6 +547,7 @@ wss.on('connection', (ws) => {
             code: newCode(), players: [], phase: 'lobby', fast: !!m.fast,
             mode: 'typing', cfg: G.defaultSettings(),
             log: [], history: [], historySeq: 0,
+            reports: [], reportSeq: 0,
             field: null, deck: [], discard: [], usedWords: [], pending: [],
             spotlight: null, winner: null, endReason: null, lastPlayerId: null,
             timers: new Set(), closed: false, dissolved: false,
@@ -493,8 +582,16 @@ wss.on('connection', (ws) => {
         case 'addCpu': {
           if (!me || !myRoom || !me.isHost || myRoom.phase !== 'lobby') throw new Error('ホストだけがロビーで追加できます');
           if (myRoom.players.length >= MAX_PLAYERS) throw new Error(`満席です (${MAX_PLAYERS}人まで)`);
-          const cpu = makeSeat(`CPU${myRoom.players.filter(p => p.isCpu).length + 1}`, true);
+          // レベル指定があれば丸めて使う。無指定はデフォルト Lv3 (従来の速さ=Lv5 では速すぎるため)
+          const cpu = makeSeat(`CPU${myRoom.players.filter(p => p.isCpu).length + 1}`, true, m.level);
           myRoom.players.push(cpu); broadcast(myRoom); break;
+        }
+        case 'setCpuLevel': {
+          if (!me || !myRoom || !me.isHost || myRoom.phase !== 'lobby') throw new Error('ホストだけがロビーで変更できます');
+          const target = myRoom.players.find(p => p.id === m.playerId);
+          if (!target || !target.isCpu) throw new Error('CPUが見つかりません');
+          target.cpuLevel = G.sanitizeCpuLevel(m.level); // 6〜9や文字列などの不正値はデフォルト Lv3 に丸める
+          broadcast(myRoom); break;
         }
         case 'removeCpu': {
           if (!me || !myRoom || !me.isHost || myRoom.phase !== 'lobby') throw new Error('ホストだけがロビーで削除できます');

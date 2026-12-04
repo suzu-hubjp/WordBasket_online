@@ -58,6 +58,7 @@
       <button type="button" class="btn" id="btnAddCpu">CPUを追加</button>
       <button type="button" class="btn primary big" id="btnStart">ゲーム開始</button>
     </div>
+    <p class="sub-note" id="cpuLevelNote">CPUの速さはCPUごとに選べます（ホストのみ変更可）。Lv1＝約18〜24秒／Lv2＝約12〜16秒／Lv3＝約8〜11秒／Lv4＝約5〜7秒／Lv5＝約2.6〜4秒（従来の速さ）／Lv10＝約0.6〜0.9秒（勝てるわけ無いネタ枠）。追加時のデフォルトはLv3です。人間は「考える＋選ぶ＋打ち込む＋決定」の時間が要るので、迷ったらLv2〜3がおすすめ。</p>
     <p class="sub-note" id="hostNote"></p>
 
     <div class="field-label">あそび方（モード）</div>
@@ -110,6 +111,7 @@
         <span class="chip">山札 <b id="stDeck">0</b> 枚</span>
         <span class="chip">出た言葉 <b id="stUsed">0</b></span>
         <span class="chip">部屋 <b id="stCode">----</b></span>
+        <button type="button" class="btn small" id="btnReportToggle">判定レポート <span class="report-badge hidden" id="reportBadge">0</span></button>
       </div>
 
       <div class="table-wrap">
@@ -171,6 +173,13 @@
       <div id="historyPanel"></div>
       <h3>ログ</h3>
       <div id="logPanel"></div>
+    </aside>
+
+    <!-- 判定レポート: 履歴カラムとは独立したドッキングパネル。開いても履歴は見えたまま -->
+    <aside class="panel side-panel report-panel hidden" id="reportPanel">
+      <h3>判定レポート</h3>
+      <p class="sub-note">タイピングモードで判定された言葉の根拠です。要約はサーバーが判定のあとで非同期に取得して追加するので、ゲームは止まりません。</p>
+      <div id="reportList"></div>
     </aside>
   </div>
 
